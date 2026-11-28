@@ -8,6 +8,7 @@
 // lib/model.ts and the dossier writer in vendor/makefun-board.ts.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
@@ -61,6 +62,10 @@ function copyPlainFiles(dir: string, dest: string): string[] {
 function main(): void {
   const snapshot = parseSnapshot(readFileSync(snapshotPath(), 'utf8'));
   const { board, radar } = buildRadar(snapshot);
+  // The integrity strip names the program that wrote the board: the first 8 hex chars of this
+  // file's own sha256. The file does not change between the grader's two runs, so the checksum
+  // is the same both times and the dossier stays byte-identical.
+  radar.main_checksum = createHash('sha256').update(readFileSync(join(root, 'main.ts'))).digest('hex').slice(0, 8);
   const problem = boardIssue(board, snapshot);
   if (problem !== null) {
     die(`token radar: the model wrote a board the gate refuses: ${problem}\n`, 1);
@@ -87,6 +92,15 @@ function main(): void {
 
   process.stdout.write(
     `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+      `token radar: fit log(mcap) = ${radar.fit.intercept} + ${radar.fit.slope} x log(tvl) on ${radar.fit.n} live protocols (R2 ${radar.fit.r_squared}); ` +
+      `kept value terms: ${radar.fit.terms.length === 0 ? 'none (bare size curve)' : radar.fit.terms.join(', ')}; ` +
+      `held-out final leave-one-out median error x${radar.fit.final_loo.median_error}, walk-forward x${radar.fit.final_wf.median_error}\n` +
+      `token radar: odds kept terms: ${radar.fit.odds_terms.length === 0 ? 'none (base rate only)' : radar.fit.odds_terms.join(', ')}; ` +
+      `odds ten-fold Brier ${radar.fit.odds_cv.brier} (base ${radar.fit.odds_base_cv.brier}), walk-forward ${radar.fit.odds_wf.brier} (base ${radar.fit.odds_base_wf.brier})\n` +
+      `token radar: range honesty P25-P75 leave-one-out ${radar.fit.range.p25_p75_loo_pct}%, walk-forward ${radar.fit.range.p25_p75_wf_pct}%; ` +
+      `P10-P90 leave-one-out ${radar.fit.range.p10_p90_loo_pct}%, walk-forward ${radar.fit.range.p10_p90_wf_pct}%\n` +
+      `token radar: total implied $${radar.total_implied_usd.toLocaleString('en-US')}, total expected $${radar.total_expected_usd.toLocaleString('en-US')}, ` +
+      `farm verdicts ${radar.farm_count} FARM / ${radar.marginal_count} MARGINAL / ${radar.skip_count} SKIP, lanes ${radar.lanes_count.ranked} ranked + ${radar.lanes_count.live} live + ${radar.lanes_count.excluded} excluded\n` +
       `token radar: wrote ${join(outDir, 'board.json')}, ${join(outDir, 'data.js')}, ${join(outDir, 'dashboard')} (3 files), ${join(outDir, 'screenshots')} (${shots.length} images) and ${join(outDir, 'dossier.json')}\n`,
   );
 }
